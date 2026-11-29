@@ -37,6 +37,7 @@ export type Environment = 'local' | 'staging'; // Add more when needed (e.g., 'p
     LOCAL_USER_PASSWORD, // Required if TEST_ENV=local
     STAGING_USER_EMAIL, // Required if TEST_ENV=staging
     STAGING_USER_PASSWORD, // Required if TEST_ENV=staging
+    OPENAPI_SPEC_URL,
 
 
     // === Browser Configuration ===

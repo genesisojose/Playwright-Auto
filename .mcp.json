@@ -1,0 +1,18 @@
+{
+    "mcpServers": {
+      "openapi": {
+        "command": "bunx",
+        "args": [
+          "-y",
+          "@ivotoby/openapi-mcp-server@1.16.1",
+          "--api-base-url",
+          "https://staging-upexbunkai.vercel.app",
+          "--openapi-spec",
+          "https://staging-upexbunkai.vercel.app/api/openapi",
+          "--tools",
+          "dynamic"
+        ]
+      }
+    }
+  }
+  

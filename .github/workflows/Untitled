@@ -1,0 +1,202 @@
+name: Regression Tests
+run-name: ${{ github.actor }} triggered Regression Tests on ${{ github.event.inputs.environment || 'staging' }}
+
+
+
+# ==========================================
+# 2. ON: eventos que disparan el pipeline
+# ==========================================
+on:
+
+  schedule:
+    - cron: '0 2 * * *' # Runs daily at 2:00 AM UTC
+
+
+  workflow_dispatch:           # boton "Run workflow" en la pestaña Actions
+  # Ejecución manual puede quedar vacío. Así ya alcanza para que aparezca el botón “Run workflow” en la pestaña Actions y puedas lanzar el pipeline a mano.
+  #Adentro, lo único que se pone (y es opcional) son inputs: parámetros que se piden al ejecutarlo manualmente.
+
+
+    # cada input se convierte en un control del formulario
+    #Sí. Todo lo que está dentro de workflow_dispatch (los inputs) solo se usa cuando lo ejecutás a mano desde el botón Run workflow, o por la API o gh workflow run.
+    inputs: #Define los datos que puede recibir el pipeline.
+      environment: #Nombre del primer parámetro.
+        description: 'Select the Test Environment' #Descripción que verá quien ejecuta el pipeline.
+        default: 'staging'
+        required: true  #Indica si es obligatorio completar el parámetro.
+        type: choice   #Define el tipo de dato o control.
+        options:  #Define las opciones disponibles.
+          - staging
+
+      video_record:
+        description: Enable Video Recording
+        required: true
+        default: false
+        type: boolean
+
+      generate_allure:
+        description: Generate Allure Report
+        required: true
+        default: true
+        type: boolean
+
+      custom_allure_url:
+        description: Custom Allure Report Endpoint
+        required: false
+        default: 'sanity'
+        type: string
+
+
+
+#
+concurrency:
+  group: regression-${{ github.ref }}
+  cancel-in-progress: true     # una corrida nueva cancela la anterior de la misma rama
+
+
+#
+permissions:
+  contents: read
+
+
+# ============================================
+# 3. GLOBAL ENVIRONMENT VARIABLES
+# ============================================
+
+env: # # Variables de entorno globales
+  CI: true
+  TEST_ENV: ${{ github.event.inputs.environment || 'staging' }}
+  VIDEO: ${{ github.event.inputs.video_record || 'false' }}
+
+  # Staging credentials
+  STAGING_USER_EMAIL: ${{ secrets.STAGING_USER_EMAIL }}
+  STAGING_USER_PASSWORD: ${{ secrets.STAGING_USER_PASSWORD }}
+
+
+
+jobs: #s el bloque del YAML donde defines los trabajos que debe ejecutar tu pipeline de GitHub Actions.
+#Un Job es un conjunto de tareas (Steps) que se ejecutan en una misma máquina virtual o runner.
+#Puedes tener uno o varios Jobs.
+  # ============================================
+  # Job 2: E2E Tests (Browser)
+  # Runs after Integration Tests complete
+  # ============================================
+
+   E2ETests::  # Identificador del Job
+
+    name: E2E Tests
+    runs-on: ubuntu-latest # Máquina donde se ejecuta #Indica en qué máquina se ejecutará el Job.
+    #Es importante entender que el Job necesita una máquina donde ejecutar sus tareas.
+
+    timeout-minutes: 60
+    environment:
+      name: ${{ github.event.inputs.environment || 'staging' }}
+
+    steps: #Aquí defines la lista de pasos que ejecutará esa máquina. Cada Step representa una tarea.
+
+      - name: Checkout Repo  #- 	Indica un nuevo Step
+        uses: actions/checkout@v4  #uses: le indica a GitHub que utilice una Action existente.#actions/checkout: es el nombre de esa Action. #@v4: indica que quieres utilizar la versión 4.
+        with: #Permite configurar parámetros de esa Action
+          fetch-depth: 1  #	Descarga solamente el último commit, sin todo el historial
+
+        # que sucede Descarga el código de tu repositorio dentro de la máquina virtual donde se está ejecutando el pipeline.
+        # esas acciones son Action ya creada por GitHub:
+
+        #uses	Utiliza una Action existente.	actions/checkout@v4. Es una acción oficial de GitHub, desarrollada y mantenida por GitHub.
+        #run	Ejecuta un comando en la terminal.	bun install
+
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Instalar dependencias
+        run: bun install #Una vez que tienes Bun instalado, para instalar todas las dependencias de un proyecto debes ejecutar:
+
+
+      - name: Validate Test Environment Variables #revisa que estén configuradas las variables de entorno antes de correr los tests
+        run: bun run test:env:check
+
+      - name: Install Playwright (API context)
+        run: bun run pw:install ## bun run pw:install Bun ejecuta la CLI de Playwright, que descarga Chromium y sus dependencias.
+
+      - name:   Run E2E Tests on ${{ env.TEST_ENV }}
+        run: bun run test:e2e
+        #--grep	Selecciona cuáles ejecutar.
+
+      - name: Generar reporte Allure
+        if: ${{ !cancelled() }} # condicion para ver si se ejecuta este caso, si el flujo no fue cancelado
+        run: bunx allure-commandline generate allure-results --clean --single-file -o allure-report
+        ##agarra los datos “crudos” que dejaron los tests y los convierte en un reporte lindo y fácil de leer, en un solo archivo HTML.
+
+      - name: Subir reporte Allure
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4 #upload-artifact. Su función es guardar el reporte como un artefacto descargable de la ejecución.
+        with:
+          name:  e2e-allure-results
+          path:  allure-results/
+          retention-days: 10
+
+      - name: Subir reporte HTML de Playwright
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-test-results
+          path: playwright-report
+          retention-days: 10
+
+      - name: Subir videos, screenshots y traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Cleanup Workspace
+        if: always()
+        run: |
+          rm -rf node_modules
+          rm -rf allure-results
+          rm -rf test-results
+          rm -rf playwright-report    
+
+  # ============================================
+  # Job 2: publish the Allure report to GitHub Pages (fixed URL)
+  # ============================================
+  publish-report:
+    name: Publicar reporte Allure
+    needs: regression
+    # Publish even when tests fail (that's when the report matters most), only from master
+    if: ${{ !cancelled() && github.ref == 'refs/heads/master' }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write      # deploy to GitHub Pages
+      id-token: write   # verify the deployment origin
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+
+    steps:
+      - name: Descargar reporte Allure
+        uses: actions/download-artifact@v4
+        with:
+          name: allure-report
+          path: allure-report
+
+      - name: Preparar reporte para Pages
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: allure-report
+
+      - name: Publicar en GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
+
+
+ ##Job
+
+ ##Pasa porque en GitHub Actions cada job corre en una máquina nueva. Cuando un job termina, su runner se destruye con todo lo que tenía adentro. 
+ ##No hay forma de que dos jobs compartan la misma máquina, y por eso el segundo job levanta otro Ubuntu y descarga el reporte como artifact.       

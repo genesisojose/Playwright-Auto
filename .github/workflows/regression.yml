@@ -212,6 +212,8 @@ jobs: #s el bloque del YAML donde defines los trabajos que debe ejecutar tu pipe
       - name: Instalar dependencias (Allure 3)
         run: bun install --frozen-lockfile
 
+
+      #Este paso genera el reporte de Allure y lo deja listo dentro de la carpeta gh-pages
       - name: Generar reporte con historial
         id: publish
         run: >
@@ -219,6 +221,7 @@ jobs: #s el bloque del YAML donde defines los trabajos que debe ejecutar tu pipe
           --suite "${SUITE}" --results allure-results --pages gh-pages --keep 20
           --tests-result "${{ needs.regression.result }}"
 
+        #Este paso sube el reporte de Allure a la rama gh-pages para que GitHub Pages lo publique como página web.
       - name: Guardar reporte en la rama gh-pages
         working-directory: gh-pages
         run: |
