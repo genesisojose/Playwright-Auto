@@ -4,6 +4,9 @@
   "description": "",
   "packageManager": "bun@1.4.2",
   "scripts": {
+    "api:pull": "bun scripts/pull-spec.ts",
+    "api:types": "bunx openapi-typescript api/openapi.json -o api/openapi-types.ts",
+    "api:sync": "bun run api:pull && bun run api:types",
     "pw:install": "playwright install --with-deps chromium",
     "test:env:check": "bun config/validateTestEnv.ts",
     "test:e2e": "bunx playwright test --project=e2e --grep @e2e"
